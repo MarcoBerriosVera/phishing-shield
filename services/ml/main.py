@@ -28,7 +28,7 @@ def verify_model_integrity(path: str, expected_hash: str) -> bool:
 try:
     if verify_model_integrity(MODEL_PATH, EXPECTED_HASH):
         session = rt.InferenceSession(MODEL_PATH)
-        print("Modelo ONNX 93.2% cargado y verificado correctamente")
+        print("Modelo ONNX cargado y verificado correctamente (SHA-256 OK)")
     else:
         print("ERROR: El hash del modelo ONNX no coincide. Carga cancelada por integridad.")
         session = None
@@ -104,7 +104,7 @@ def analyze(req: Request):
 
         reasons = []
         if label == 1:
-            reasons.append(f"Modelo ML (93.2% precisión) clasifica como phishing (confianza: {prob_phishing:.0%})")
+            reasons.append(f"Modelo ML clasifica como phishing (confianza: {prob_phishing:.0%})")
 
         return {"score": score, "reasons": reasons}
 

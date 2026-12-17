@@ -1,12 +1,27 @@
 # 🛡️ Phishing Shield
 
-Sistema de detección de phishing en tiempo real compuesto por una **extensión de Chrome (Manifest V3)** y un **backend de microservicios** en Go y Python, orquestados con Docker Compose. Incluye además un **gestor de contraseñas cifrado** dentro de la extensión.
+Extensión de Chrome con backend propio que detecta páginas de phishing antes de que la persona escriba sus datos. Cada sitio que se abre se revisa con cinco motores distintos y recibe un veredicto: seguro, sospechoso o peligroso. Si es peligroso, la página se bloquea y el motivo se muestra en pantalla.
 
-> Proyecto desarrollado como parte de mi formación como Técnico en Informática mención Ciberseguridad (CFT Estatal).
+> Proyecto personal desarrollado durante mi formación como Técnico en Informática mención Ciberseguridad (CFT Estatal).
 
 ---
 
-## Arquitectura
+## Qué problema resuelve
+
+Una página falsa de un banco o de un servicio de correo puede verse idéntica a la real. Phishing Shield revisa la URL y la apariencia del sitio en el momento de la visita, avisa o bloquea según el riesgo, y deja cada caso registrado en un panel para quien administra la seguridad.
+
+## Cómo funciona
+
+1. La extensión (Chrome, Manifest V3) detecta la navegación y envía la URL al orquestador con una API key de cliente.
+2. El orquestador, escrito en Go, consulta en paralelo a cinco servicios:
+   - **heuristics** (Go): reglas sobre la URL, como IP en vez de dominio, exceso de subdominios o guiones, TLD sospechoso, falta de HTTPS y palabras clave.
+   - **similarity** (Go): detección de *typosquatting* con distancia de Levenshtein frente a marcas conocidas.
+   - **reputation** (Go): reputación del dominio en VirusTotal (opcional, requiere API key).
+   - **ml** (Python): modelo Random Forest exportado a ONNX, entrenado con el dataset público PhishStorm.
+   - **visual** (Python): compara el hash perceptual de la página con logos de marcas conocidas.
+3. Combina los cinco puntajes con pesos configurables y devuelve el veredicto.
+4. Si el sitio es peligroso, la extensión muestra una página de bloqueo. La persona puede reportar un falso positivo o continuar, y esa decisión queda registrada.
+5. El dashboard tipo SOC muestra incidentes, whitelist, API keys, reportes y latencia (p95) en tiempo real por WebSocket.
 
 ```
 ┌──────────────────────────┐        X-Client-Key         ┌──────────────────────────────┐
@@ -40,28 +55,33 @@ Sistema de detección de phishing en tiempo real compuesto por una **extensión 
 
 ## Decisiones de seguridad
 
-- **Autenticación separada** para clientes (`X-Client-Key`) y administradores (`X-Admin-Token`).
-- **Rate limiting** por IP en el orquestador.
-- **Integridad del modelo de ML**: el servicio se niega a cargar un `.onnx` cuyo SHA-256 no coincida.
-- **Vault local**: AES-256-GCM con clave derivada por PBKDF2-HMAC-SHA256 (600.000 iteraciones, salt aleatorio), `CryptoKey` no extraíble y bloqueo automático a los 15 minutos.
-- **Modelo de amenazas** documentado en [`vault_security_analysis.pdf`](vault_security_analysis.pdf) (fuerza bruta, acceso físico, malware, XSS, etc.).
-- Secretos solo por variables de entorno; `.env` excluido del repositorio.
+- **Autenticación separada** para la extensión (`X-Client-Key`) y para administración (`X-Admin-Token`). El token de administrador se compara en tiempo constante.
+- **CORS y WebSocket** aceptan solo la extensión y `localhost` / `127.0.0.1`, comparando el host exacto del origen.
+- **Rate limiting** por IP en el orquestador: 100 solicitudes por minuto.
+- **Integridad del modelo**: el servicio de ML calcula el SHA-256 del archivo `.onnx` y se niega a cargarlo si no coincide.
+- **Secretos** solo por variables de entorno; el archivo `.env` está excluido del repositorio.
+- **Vault de contraseñas** en la extensión: AES-256-GCM, clave derivada con PBKDF2-HMAC-SHA256 (600.000 iteraciones), `CryptoKey` no extraíble y bloqueo automático a los 15 minutos. Modelo de amenazas en [`vault_security_analysis.pdf`](vault_security_analysis.pdf).
 
 ## Cómo ejecutarlo
 
-Requisitos: Docker y Docker Compose.
+Requisitos: Docker con Docker Compose y Google Chrome.
 
 ```bash
 cd docker
-cp .env.example .env      # completa ADMIN_TOKEN y, si quieres, VIRUSTOTAL_API_KEY
+cp .env.example .env
+# En .env: ADMIN_TOKEN (genera uno con: openssl rand -hex 32)
+# CLIENT_API_KEYS con al menos una key propia
+# VIRUSTOTAL_API_KEY es opcional
 docker compose up --build
 ```
 
-El orquestador queda en `http://localhost:8080` (`GET /health` para comprobarlo).
+Comprueba que el orquestador responde en `http://localhost:8080/health`.
 
-**Extensión:** abre `chrome://extensions`, activa *Modo desarrollador* → *Cargar descomprimida* → selecciona la carpeta `extension/`.
+**Extensión:** abre `chrome://extensions`, activa el modo desarrollador, elige *Cargar descomprimida* y selecciona la carpeta `extension/`. En las opciones de la extensión escribe la URL del backend y tu API key de cliente.
 
-**Modo demo:** con `DEMO_MODE=true` el orquestador carga datos de ejemplo y no exige API keys de cliente (no usar en producción).
+**Dashboard:** sírvelo desde `localhost`, por ejemplo con `python3 -m http.server 8000` dentro de `dashboard/`, y entra por `http://localhost:8000`.
+
+**Modo demo:** con `DEMO_MODE=true` el orquestador carga datos de ejemplo y acepta la key `demo-key-123`. Es solo para demostraciones locales; sin `DEMO_MODE` esa key se rechaza.
 
 ## Reentrenar el modelo
 
@@ -71,22 +91,34 @@ pip install -r requirements.txt pandas scikit-learn skl2onnx
 python train.py
 ```
 
-Al regenerar `phishing_model.onnx`, actualiza `EXPECTED_HASH` en `services/ml/main.py`.
+Al generar un nuevo `phishing_model.onnx`, actualiza `EXPECTED_HASH` en `services/ml/main.py` con su SHA-256.
+
+## Estado del proyecto y limitaciones
+
+Prototipo funcional pensado para uso local y demostración.
+
+- El modelo obtuvo 93,2% de exactitud sobre la partición de prueba de PhishStorm. En la extensión, varias de sus 12 características se calculan de forma aproximada, así que esa cifra no representa su rendimiento en navegación real.
+- El servicio `vault` existe pero no está incluido en `docker-compose.yml`.
+- Aún no hay pruebas automatizadas; `extension/test-block-flow.js` es una prueba manual del flujo de bloqueo.
+
+Próximos pasos: pruebas automatizadas, CI con GitHub Actions y características del modelo calculadas igual que en el dataset.
 
 ## Estructura
 
 ```
 phishing-shield/
-├── extension/        Extensión Chrome (MV3) + vault
-├── orchestrator/     API principal en Go
-├── services/         Microservicios de detección
-├── dashboard/        Panel de administración (SOC)
-├── presentation/     Presentación del proyecto
-├── docker/           docker-compose.yml y .env.example
-├── test-server/      Servidor de pruebas local
-└── store/            Política de privacidad y textos para Chrome Web Store
+├── extension/      Extensión Chrome (MV3) y vault
+├── orchestrator/   API principal en Go
+├── services/       Microservicios de detección
+├── dashboard/      Panel SOC
+├── docker/         docker-compose.yml y .env.example
+├── presentation/   Presentación del proyecto
+├── test-server/    Servidor de pruebas local
+└── store/          Política de privacidad y textos para Chrome Web Store
 ```
 
-## Autor
+## Créditos y autor
 
-**Marco Berríos Vera** — Técnico en Informática, mención Ciberseguridad.
+Dataset: PhishStorm (Marchal et al.).
+
+**Marco Berríos Vera**, Técnico en Informática mención Ciberseguridad.

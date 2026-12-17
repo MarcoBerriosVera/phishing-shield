@@ -43,7 +43,7 @@ let isConnected = false;
 let demoStarted = false;
 
 const VALID_CLIENT_KEY = 'demo-key-123';
-const VALID_ADMIN_TOKENS = ['pymeshield2026', 'admin', 'YOUR_ADMIN_TOKEN_HERE'];
+const VALID_ADMIN_TOKENS = ['pymeshield2026'];
 
 // Cargar configuración de manera asíncrona (soporta extensión de Chrome y localStorage)
 async function loadConfig() {
@@ -1085,7 +1085,7 @@ function initModal() {
             } else {
                 // Fallback a demo local si son credenciales de demostración por defecto
                 const VALID_CLIENT_KEY = 'demo-key-123';
-                const VALID_ADMIN_TOKENS = ['pymeshield2026', 'admin', 'YOUR_ADMIN_TOKEN_HERE'];
+                const VALID_ADMIN_TOKENS = ['pymeshield2026'];
                 const isDemoCreds = clientKey === VALID_CLIENT_KEY && VALID_ADMIN_TOKENS.includes(adminToken);
 
                 if (isDemoCreds) {
@@ -1301,7 +1301,7 @@ async function updateConnectionState(firstLoad = false) {
         } else {
             // Check fallback
             const VALID_CLIENT_KEY = 'demo-key-123';
-            const VALID_ADMIN_TOKENS = ['pymeshield2026', 'admin', 'YOUR_ADMIN_TOKEN_HERE'];
+            const VALID_ADMIN_TOKENS = ['pymeshield2026'];
             if (CONFIG.clientKey === VALID_CLIENT_KEY && VALID_ADMIN_TOKENS.includes(CONFIG.adminToken)) {
                 valid = true;
                 CONFIG.demoMode = true;

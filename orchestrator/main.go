@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	cryptorand "crypto/rand"
+	"crypto/subtle"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -95,13 +96,7 @@ var upgrader = websocket.Upgrader{
 		if origin == "" {
 			return true
 		}
-		allowed := strings.HasPrefix(origin, "chrome-extension://") ||
-			origin == "null" ||
-			strings.HasPrefix(origin, "http://localhost") ||
-			strings.HasPrefix(origin, "http://127.0.0.1") ||
-			strings.HasPrefix(origin, "https://localhost") ||
-			strings.HasPrefix(origin, "https://127.0.0.1")
-		return allowed
+		return isAllowedOrigin(origin)
 	},
 }
 
@@ -547,7 +542,7 @@ func loadClientKeys() {
 		keysMu.Unlock()
 	}
 
-	if len(allowedClientKeys) == 0 || os.Getenv("DEMO_MODE") == "true" {
+	if os.Getenv("DEMO_MODE") == "true" {
 		keysMu.Lock()
 		allowedClientKeys["demo-key-123"] = APIKeyEntry{
 			Token:       "demo-key-123",
@@ -555,11 +550,38 @@ func loadClientKeys() {
 			CreatedAt:   time.Now(),
 		}
 		keysMu.Unlock()
-		log.Println("⚠️  DEMO_MODE=true o sin llaves configuradas — demo-key-123 habilitada. No usar en producción.")
+		log.Println("⚠️  DEMO_MODE=true — demo-key-123 habilitada. No usar en producción.")
+	}
+
+	keysMu.RLock()
+	sinLlaves := len(allowedClientKeys) == 0
+	keysMu.RUnlock()
+	if sinLlaves {
+		log.Println("⚠️  No hay API keys de cliente: configura CLIENT_API_KEYS o créalas desde el dashboard. La extensión recibirá 401 hasta entonces.")
 	}
 }
 
 // ── Middleware ─────────────────────────────────────────────────────────────────
+
+// isAllowedOrigin acepta solo extensiones de Chrome y localhost/127.0.0.1.
+// Compara el host exacto (no un prefijo), para que un sitio como
+// http://localhost.evil.com no pase el filtro. El origen "null"
+// (iframes aislados, archivos locales) se rechaza.
+func isAllowedOrigin(origin string) bool {
+	u, err := url.Parse(origin)
+	if err != nil || u.Host == "" {
+		return false
+	}
+	switch u.Scheme {
+	case "chrome-extension":
+		return true
+	case "http", "https":
+		host := u.Hostname()
+		return host == "localhost" || host == "127.0.0.1"
+	default:
+		return false
+	}
+}
 
 // corsMiddleware permite solo orígenes legítimos:
 // extensiones Chrome (chrome-extension://) y localhost para desarrollo.
@@ -568,14 +590,7 @@ func corsMiddleware(next http.Handler) http.Handler {
 		origin := r.Header.Get("Origin")
 
 		if origin != "" {
-			allowed := strings.HasPrefix(origin, "chrome-extension://") ||
-				origin == "null" ||
-				strings.HasPrefix(origin, "http://localhost") ||
-				strings.HasPrefix(origin, "http://127.0.0.1") ||
-				strings.HasPrefix(origin, "https://localhost") ||
-				strings.HasPrefix(origin, "https://127.0.0.1")
-
-			if !allowed {
+			if !isAllowedOrigin(origin) {
 				http.Error(w, "CORS: origin not allowed", http.StatusForbidden)
 				return
 			}
@@ -626,7 +641,7 @@ func adminMiddleware(next http.Handler) http.Handler {
 			return
 		}
 		token := r.Header.Get("X-Admin-Token")
-		if token != adminToken {
+		if subtle.ConstantTimeCompare([]byte(token), []byte(adminToken)) != 1 {
 			http.Error(w, "Unauthorized: invalid admin token", http.StatusUnauthorized)
 			return
 		}
